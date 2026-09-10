@@ -54,8 +54,25 @@ fi
 
 # POST to relay (encode payload in query param for compatibility)
 HTTP_RELAY=$(echo "$RELAY" | sed 's|^ws://|http://|;s|^wss://|https://|')
+# Split any query string (?token=...) off the base URL before appending the
+# path. Appending "/push?d=..." to a URL that already carries a query buries
+# the path inside that query: the relay sees path "/" and a token of
+# "<token>/push?d=...", and answers 401.
+RELAY_BASE=${HTTP_RELAY%%\?*}
+case "$HTTP_RELAY" in
+    *\?*) RELAY_QUERY=${HTTP_RELAY#*\?} ;;
+    *)     RELAY_QUERY="" ;;
+esac
+RELAY_BASE=${RELAY_BASE%/}
+
+push_url() {
+    _url="${RELAY_BASE}/push?d=$1"
+    [ -n "$RELAY_QUERY" ] && _url="${_url}&${RELAY_QUERY}"
+    printf '%s' "$_url"
+}
+
 ENCODED=$(python3 -c "import urllib.parse,sys; print(urllib.parse.quote(sys.argv[1]))" "$PAYLOAD" 2>/dev/null || \
           printf '%s' "$PAYLOAD" | jq -sRr @uri 2>/dev/null || \
           printf '%s' "$PAYLOAD" | sed 's/ /%20/g;s/{/%7B/g;s/}/%7D/g;s/"/%22/g;s/:/%3A/g;s/,/%2C/g')
-curl -s --max-time 5 "${HTTP_RELAY}/push?d=${ENCODED}" >/dev/null 2>&1
+curl -s --max-time 5 "$(push_url "$ENCODED")" >/dev/null 2>&1
 exit 0

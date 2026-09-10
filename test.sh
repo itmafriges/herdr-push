@@ -24,12 +24,29 @@ if [ -z "$RELAY" ]; then
 fi
 
 HTTP_RELAY=$(echo "$RELAY" | sed 's|^ws://|http://|;s|^wss://|https://|')
+# Split any query string (?token=...) off the base URL before appending the
+# path. Appending "/push?d=..." to a URL that already carries a query buries
+# the path inside that query: the relay sees path "/" and a token of
+# "<token>/push?d=...", and answers 401.
+RELAY_BASE=${HTTP_RELAY%%\?*}
+case "$HTTP_RELAY" in
+    *\?*) RELAY_QUERY=${HTTP_RELAY#*\?} ;;
+    *)     RELAY_QUERY="" ;;
+esac
+RELAY_BASE=${RELAY_BASE%/}
+
+push_url() {
+    _url="${RELAY_BASE}/push?d=$1"
+    [ -n "$RELAY_QUERY" ] && _url="${_url}&${RELAY_QUERY}"
+    printf '%s' "$_url"
+}
+
 HOST=$(hostname -s)
 PAYLOAD="{\"type\":\"agent_event\",\"pane_id\":\"test-$$\",\"status\":\"blocked\",\"agent\":\"test\",\"project\":\"test-project\",\"cwd\":\"/tmp/test\",\"host\":\"$HOST\"}"
 
-echo "→ Pushing to $HTTP_RELAY"
+echo "→ Pushing to $RELAY_BASE"
 ENCODED=$(python3 -c "import urllib.parse,sys; print(urllib.parse.quote(sys.argv[1]))" "$PAYLOAD" 2>/dev/null || printf '%s' "$PAYLOAD" | jq -sRr @uri 2>/dev/null)
-STATUS=$(curl -s -o /dev/null -w '%{http_code}' --max-time 5 "${HTTP_RELAY}/push?d=${ENCODED}")
+STATUS=$(curl -s -o /dev/null -w '%{http_code}' --max-time 5 "$(push_url "$ENCODED")")
 
 if [ "$STATUS" = "200" ]; then
     echo "✓ Success! Test agent should appear on your dashboard."
